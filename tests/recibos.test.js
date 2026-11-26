@@ -96,9 +96,19 @@ test('Octubre 2026 — obra social GEA/OSTACC: aporte 3% sobre el no remunerativ
     cerca(r.totales.haberes, 1078437.46, 'total haberes');
     cerca(r.totales.noRemunerativo, 163780.01, 'total no remunerativo');
     cerca(r.descuentos.obraSocialAcuerdo, 4913.40, 'aporte O.Social Acuerdo');
-    cerca(r.descuentos.cct688, 15683.37, 'CCT 688/14');
-    cerca(r.totales.descuentos, 208392.35, 'total descuentos');
-    cerca(r.totales.neto, 1033825.12, 'neto');
+    // El CCT 688/14 de este recibo mensual se corrigió después con el ajuste del 16/11
+    // (no disponible para este colaborador): se valida en el test de octubre completo.
+});
+
+test('Octubre 2026 completo — recibo mensual + ajuste del 16/11 (paritaria y suma única)', () => {
+    const r = calcular(ESCALAS, { ...base, mes: 'OCTUBRE 2026', antiguedad: 5, feriados: 1, llegadasTarde: true });
+    cerca(r.totales.haberes, 1063257.42 + 23269.89, 'total haberes');
+    cerca(r.totales.noRemunerativo, 161474.66 + 18750, 'total no remunerativo');
+    cerca(r.descuentos.cttFallecimiento, 4461.22 + 97.64, 'CTT S. Fallecimiento');
+    // 688 = 1,5% de (remunerativo + no remunerativo sin la suma única)
+    cerca(r.descuentos.cct688, 15458.13 + 349.05 + 2912.85, 'CCT 688/14');
+    cerca(r.totales.descuentos, 200673.10 + 7315.43, 'total descuentos');
+    cerca(r.totales.neto, 1024058.98 + 34704.46, 'neto');
 });
 
 test('Sin vacaciones las líneas de vacaciones son cero', () => {

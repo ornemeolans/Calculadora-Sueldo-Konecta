@@ -36,12 +36,15 @@
     }
 
     // Base del CCT 688/14 según el mes:
-    //   'remNR'      hasta abril 2026: remunerativo + no remunerativo
+    //   'remNR'      hasta abril 2026 y desde octubre 2026: remunerativo + no remunerativo,
+    //                sin las sumas únicas (recibos abril y octubre 2026 + ajuste del 16/11)
     //   'basico'     mayo-junio 2026: solo el básico de escala (mayo sin verificar)
-    //   'conformado' desde julio 2026: básico + antigüedad + puntualidad/presentismo
+    //   'conformado' julio-septiembre 2026: básico + antigüedad + puntualidad/presentismo
+    // Para meses futuros se mantiene 'remNR': es la base más alta, así el neto nunca da de más.
     function regimenCCT688(escalas, mes) {
         const meses = Object.keys(escalas);
         const i = meses.indexOf(mes);
+        if (i >= meses.indexOf('OCTUBRE 2026')) return 'remNR';
         if (i >= meses.indexOf('JULIO 2026')) return 'conformado';
         if (i >= meses.indexOf('MAYO 2026')) return 'basico';
         return 'remNR';
@@ -173,7 +176,7 @@
         const regimen688 = regimenCCT688(escalas, e.mes);
         const base688 = regimen688 === 'conformado' ? base688Conformado
             : regimen688 === 'basico' ? basico
-            : totalRem + totalNR;
+            : totalRem + totalNR - nr.cuota1 - nr.cuota2;
 
         const d = {
             sijp: r2(totalRem * PCT.SIJP),
