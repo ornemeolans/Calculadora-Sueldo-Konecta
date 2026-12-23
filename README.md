@@ -5,6 +5,8 @@ Esta herramienta es una aplicación web diseñada para ayudar a los colaboradore
 ## 🚀 Funcionalidades
 - **Cálculo Automático**: Procesa el sueldo neto estimado a partir de datos básicos.
 - **Escalas Actualizadas**: Utiliza un archivo JSON (`escalas.json`) para mantener los valores de las categorías y antigüedades al día.
+- **Aguinaldo (S.A.C.)**: 50% del mejor sueldo del semestre (remunerativo y no remunerativo sin sumas únicas), con opción proporcional a los días trabajados.
+- **Vacaciones con corte del 25**: se cargan las fechas de inicio y fin; los días que caen entre el 26 del mes anterior y el 25 se pagan en ese sueldo y el resto en el sueldo vecino. El adelanto de vacaciones se descuenta en la misma proporción.
 - **Interfaz Intuitiva**: Diseño limpio y fácil de usar, enfocado en la experiencia del usuario.
 - **Transparencia**: Ayuda a los compañeros a entender mejor la composición de sus recibos de sueldo.
 

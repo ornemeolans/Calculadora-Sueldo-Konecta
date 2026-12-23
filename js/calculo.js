@@ -24,8 +24,21 @@
         OBRA_SOCIAL: 0.03,
         OBRA_SOCIAL_ACUERDO: 0.03, // "Aporte O.Social Acuerdo" (GEA/OSTACC): 3% sobre el total no remunerativo
         CTT_FALLECIMIENTO: 0.005,
-        CCT_688: 0.015
+        // Desde sept. 2026 el CTT se calcula sobre el "básico de una categoría" del convenio ATACC
+        // (no el propio). Ese valor no se publica: se estima como básico 36 hs × 1,1502 (factor más
+        // alto observado en los recibos de sep–nov 2026, así el descuento nunca queda corto).
+        CTT_FACTOR_CATEGORIA: 1.1502,
+        CCT_688: 0.015,
+        DIA_CORTE: 25 // Konecta toma las novedades del 26 del mes anterior al 25 del mes liquidado
     };
+
+    const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO',
+        'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+
+    function desdeMes(escalas, mes, desde) {
+        const meses = Object.keys(escalas);
+        return meses.indexOf(mes) >= meses.indexOf(desde);
+    }
 
     // Konecta liquida cada línea redondeada a centavos y suma las líneas redondeadas.
     const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -36,15 +49,16 @@
     }
 
     // Base del CCT 688/14 según el mes:
-    //   'remNR'      hasta abril 2026 y desde octubre 2026: remunerativo + no remunerativo,
-    //                sin las sumas únicas (recibos abril y octubre 2026 + ajuste del 16/11)
+    //   'remNR'      hasta abril 2026 y desde septiembre 2026: remunerativo + no remunerativo,
+    //                sin las sumas únicas (recibos abril, octubre y noviembre 2026; septiembre
+    //                se corrigió con el "Retro-CCT 688/14" del recibo de noviembre)
     //   'basico'     mayo-junio 2026: solo el básico de escala (mayo sin verificar)
-    //   'conformado' julio-septiembre 2026: básico + antigüedad + puntualidad/presentismo
+    //   'conformado' julio-agosto 2026: básico + antigüedad + puntualidad/presentismo
     // Para meses futuros se mantiene 'remNR': es la base más alta, así el neto nunca da de más.
     function regimenCCT688(escalas, mes) {
         const meses = Object.keys(escalas);
         const i = meses.indexOf(mes);
-        if (i >= meses.indexOf('OCTUBRE 2026')) return 'remNR';
+        if (i >= meses.indexOf('SEPTIEMBRE 2026')) return 'remNR';
         if (i >= meses.indexOf('JULIO 2026')) return 'conformado';
         if (i >= meses.indexOf('MAYO 2026')) return 'basico';
         return 'remNR';
@@ -66,6 +80,33 @@
             + valorHora * PCT.EXTRA_100 * (t.extras100 || 0)
             + valorHora * PCT.EXTRA_100 * PCT.FACTOR_NOCTURNO * (t.extras100noct || 0);
         return total / 6;
+    }
+
+    // ── Fechas de vacaciones y corte del 25 ─────────────────────────────
+    // Fechas 'AAAA-MM-DD'. Se trabaja en UTC para que el horario de verano no corra un día.
+    const aFecha = s => { const [a, m, d] = s.split('-').map(Number); return Date.UTC(a, m - 1, d); };
+    const DIA = 86400000;
+    const diasEntre = (a, b) => Math.round((b - a) / DIA) + 1; // inclusive
+
+    // Período de novedades que entra en el sueldo de `mes` (clave 'NOVIEMBRE 2026'):
+    // del 26 del mes anterior al 25 de ese mes.
+    function ventanaLiquidacion(mes) {
+        const [nombre, anio] = mes.split(' ');
+        const m = MESES.indexOf(nombre), a = Number(anio);
+        return { desde: Date.UTC(a, m - 1, PCT.DIA_CORTE + 1), hasta: Date.UTC(a, m, PCT.DIA_CORTE) };
+    }
+
+    // Reparte los días corridos de vacaciones entre el sueldo de `mes` y los sueldos vecinos.
+    function repartoVacaciones(mes, desde, hasta) {
+        const ini = aFecha(desde), fin = aFecha(hasta);
+        const total = diasEntre(ini, fin);
+        const v = ventanaLiquidacion(mes);
+        const a = Math.max(ini, v.desde), b = Math.min(fin, v.hasta);
+        const enEsteSueldo = b >= a ? diasEntre(a, b) : 0;
+        const antes = ini < v.desde ? diasEntre(ini, Math.min(fin, v.desde - DIA)) : 0;
+        const despues = fin > v.hasta ? diasEntre(Math.max(ini, v.hasta + DIA), fin) : 0;
+        const iso = t => new Date(t).toISOString().slice(0, 10);
+        return { total, enEsteSueldo, antes, despues, ventana: { desde: iso(v.desde), hasta: iso(v.hasta) } };
     }
 
     // Adicionales de un acuerdo No Remunerativo:
@@ -95,9 +136,11 @@
      *   mes, contrato, antiguedad, obraSocial: 'GEA'|'OTRA',
      *   faltas: bool, faltasJustificadas: bool, diasFalta, llegadasTarde: bool,
      *   feriados, nocturnas, extras50, extras100, extras100noct,
-     *   diasVacaciones, variables6m: {feriados, nocturnas, extras50, extras100, extras100noct},
+     *   diasVacaciones (días que entran en ESTE sueldo), diasVacacionesTotal, adelantoVacaciones ($ total),
+     *   variables6m: {feriados, nocturnas, extras50, extras100, extras100noct} (opcional),
      *   promedioVariables (opcional, $: reemplaza a variables6m — usado en tests)
      * }
+     * El adelanto de vacaciones se descuenta en proporción a los días que entran en este sueldo.
      */
     function calcular(escalas, e) {
         const data = escalas[e.mes][e.contrato];
@@ -182,10 +225,13 @@
             sijp: r2(totalRem * PCT.SIJP),
             inssjp: r2(totalRem * PCT.INSSJP),
             obraSocial: r2(totalRem * PCT.OBRA_SOCIAL),
-            cttFallecimiento: r2(basico * PCT.CTT_FALLECIMIENTO),
+            cttFallecimiento: r2(baseCTT(escalas, e.mes, basico) * PCT.CTT_FALLECIMIENTO),
             cct688: r2(base688 * PCT.CCT_688),
             obraSocialAcuerdo: e.obraSocial === 'GEA' ? r2(totalNR * PCT.OBRA_SOCIAL_ACUERDO) : 0
         };
+        const diasVacTotal = e.diasVacacionesTotal || diasVac;
+        d.adelantoVacaciones = (e.adelantoVacaciones && diasVacTotal)
+            ? r2(e.adelantoVacaciones * Math.min(1, diasVac / diasVacTotal)) : 0;
         const totalDesc = suma(Object.values(d));
 
         return {
@@ -203,7 +249,53 @@
         };
     }
 
-    const api = { PCT, calcular, promedioVariables, regimenCCT688, r2 };
+    // Base del CTT S. Fallecimiento: hasta agosto 2026 el básico propio; desde septiembre 2026 el
+    // básico de una categoría del convenio (estimado sobre el básico 36 hs, igual para todos los contratos).
+    function baseCTT(escalas, mes, basico) {
+        if (!desdeMes(escalas, mes, 'SEPTIEMBRE 2026')) return basico;
+        const ref = escalas[mes]['36hs'] ? escalas[mes]['36hs'].basico : basico;
+        return ref * PCT.CTT_FACTOR_CATEGORIA;
+    }
+
+    // ── Aguinaldo (S.A.C.) ──────────────────────────────────────────────
+    // 50% del mejor sueldo del semestre (verificado con el S.A.C. de diciembre 2026):
+    //   S.A.C.    = 50% del remunerativo del mejor mes
+    //   S.A.C. NR = 50% del no remunerativo de ese mes, sin las sumas únicas
+    // Si no se trabajó el semestre completo, se paga en proporción a los días trabajados.
+    // Descuentos: 11% + 3% + 3% sobre el S.A.C.; CCT 688/14 1,5% sobre S.A.C. + S.A.C. NR;
+    // sin CTT S. Fallecimiento. Obra social GEA/OSTACC: 3% sobre el S.A.C. NR (supuesto conservador).
+    function semestreDe(mes) {
+        const [nombre, anio] = mes.split(' ');
+        const m = MESES.indexOf(nombre), a = Number(anio);
+        const primero = m < 6;
+        const desde = Date.UTC(a, primero ? 0 : 6, 1), hasta = Date.UTC(a, primero ? 5 : 11, primero ? 30 : 31);
+        return { numero: primero ? 1 : 2, anio: a, dias: diasEntre(desde, hasta) };
+    }
+
+    function calcularAguinaldo(escalas, e) {
+        const mejor = calcular(escalas, { ...e, diasVacaciones: 0, diasVacacionesTotal: 0, adelantoVacaciones: 0 });
+        const sem = semestreDe(e.mes);
+        const prop = e.diasTrabajadosSemestre ? Math.min(1, e.diasTrabajadosSemestre / sem.dias) : 1;
+        const nrSinSumas = mejor.totales.noRemunerativo - mejor.noRemunerativo.cuota1 - mejor.noRemunerativo.cuota2;
+        const sac = r2(mejor.totales.haberes / 2 * prop);
+        const sacNR = r2(nrSinSumas / 2 * prop);
+        const d = {
+            sijp: r2(sac * PCT.SIJP),
+            inssjp: r2(sac * PCT.INSSJP),
+            obraSocial: r2(sac * PCT.OBRA_SOCIAL),
+            cct688: r2((sac + sacNR) * PCT.CCT_688),
+            obraSocialAcuerdo: e.obraSocial === 'GEA' ? r2(sacNR * PCT.OBRA_SOCIAL_ACUERDO) : 0
+        };
+        const totalDesc = suma(Object.values(d));
+        return {
+            entrada: e, semestre: sem, proporcion: prop, mejorMes: mejor,
+            haberes: { sac }, noRemunerativo: { sacNR }, descuentos: d,
+            totales: { haberes: sac, noRemunerativo: sacNR, descuentos: totalDesc, neto: r2(sac + sacNR - totalDesc) }
+        };
+    }
+
+    const api = { PCT, calcular, calcularAguinaldo, semestreDe, repartoVacaciones, ventanaLiquidacion,
+        promedioVariables, regimenCCT688, r2 };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.Calculo = api;
 })(typeof window !== 'undefined' ? window : globalThis);

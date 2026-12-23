@@ -85,11 +85,65 @@
 
     // ── Paneles condicionales ───────────────────────────────────────────
     const valorRadio = nombre => (form.querySelector(`input[name="${nombre}"]:checked`) || {}).value || '';
+    const esAguinaldo = () => valorRadio('modo') === 'aguinaldo';
+
     function sincronizarPaneles() {
+        const ag = esAguinaldo();
+        form.dataset.modo = ag ? 'aguinaldo' : 'sueldo';
+        form.querySelectorAll('.solo-aguinaldo').forEach(n => { n.hidden = !ag; });
+        form.querySelectorAll('.solo-sueldo').forEach(n => { n.hidden = ag; });
+        $('mes-etiqueta').textContent = ag ? 'Mejor mes del semestre' : 'Mes a liquidar';
         $('faltas-detalle').hidden = valorRadio('faltas') !== 'SI';
         $('vacaciones-detalle').hidden = !$('vacaciones_check').checked;
+        actualizarReparto();
     }
     form.addEventListener('change', sincronizarPaneles);
+
+    // ── Vacaciones: reparto de días según el corte del 25 ───────────────
+    const fechaCorta = iso => { const [, m, d] = iso.split('-'); return `${Number(d)}/${Number(m)}`; };
+    function mesVecino(mes, delta) {
+        const [nombre, anio] = mes.split(' ');
+        const t = new Date(Number(anio), MESES.indexOf(nombre) + delta, 1);
+        return `${MESES[t.getMonth()].toLowerCase()} ${t.getFullYear()}`;
+    }
+    const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
+    // Devuelve el reparto si las fechas son válidas, o null
+    function repartoActual() {
+        const mes = $('mes').value, desde = $('vac_desde').value, hasta = $('vac_hasta').value;
+        if (!mes || !desde || !hasta || hasta < desde) return null;
+        return window.Calculo.repartoVacaciones(mes, desde, hasta);
+    }
+
+    function actualizarReparto() {
+        const caja = $('vac_reparto');
+        const mes = $('mes').value;
+        if (mes && MESES.includes(mes.split(' ')[0])) {
+            const v = window.Calculo.ventanaLiquidacion(mes);
+            const iso = t => new Date(t).toISOString().slice(0, 10);
+            $('ventana-nota').textContent = `El sueldo de ${mes.toLowerCase()} toma las novedades del ` +
+                `${fechaCorta(iso(v.desde))} al ${fechaCorta(iso(v.hasta))}. Si tus vacaciones se pasan de esas fechas, ` +
+                'los días que quedan afuera se pagan en el otro sueldo.';
+        }
+        const r = $('vacaciones_check').checked ? repartoActual() : null;
+        caja.classList.remove('reparto--error');
+        if (!r) { caja.hidden = true; caja.replaceChildren(); return; }
+        const partes = [`De tus ${plural(r.total, 'día', 'días')} de vacaciones, `,
+            el('strong', {}, `${r.enEsteSueldo} ${r.enEsteSueldo === 1 ? 'entra' : 'entran'} en este sueldo`)];
+        const resto = [];
+        if (r.antes) resto.push(`${plural(r.antes, 'día corresponde', 'días corresponden')} al sueldo de ${mesVecino(mes, -1)}`);
+        if (r.despues) resto.push(`${plural(r.despues, 'día se paga', 'días se pagan')} en el sueldo de ${mesVecino(mes, 1)}`);
+        if (resto.length) partes.push(' y ' + resto.join(' y '));
+        partes.push('.');
+        if (!r.enEsteSueldo) {
+            caja.classList.add('reparto--error');
+            partes.splice(0, partes.length, `Ninguno de esos días entra en el sueldo de ${mes.toLowerCase()} ` +
+                `(del ${fechaCorta(r.ventana.desde)} al ${fechaCorta(r.ventana.hasta)}). Revisá las fechas o el mes elegido.`);
+        }
+        caja.replaceChildren(...partes);
+        caja.hidden = false;
+    }
+    ['vac_desde', 'vac_hasta', 'mes'].forEach(id => $(id).addEventListener('input', actualizarReparto));
 
     // ── Lectura y validación ────────────────────────────────────────────
     function leerNumero(id, { entero = false, min = 0, max = Infinity, requerido = false } = {}) {
@@ -163,18 +217,30 @@
             diasFalta = entero('cfaltas', 30, true, 1);
         }
 
-        const conVacaciones = $('vacaciones_check').checked;
-        const diasVacaciones = conVacaciones ? entero('cvacaciones', 30, true, 1) : 0;
-        const variables6m = conVacaciones ? {
-            feriados: entero('v6_feriados', 186),
-            nocturnas: decimal('v6_nocturnas', 1800),
-            extras50: decimal('v6_extras50', 1200),
-            extras100: decimal('v6_extras100', 1200),
-            extras100noct: decimal('v6_extras100noct', 1200)
-        } : {};
+        const aguinaldo = esAguinaldo();
+        let diasVacaciones = 0, diasVacacionesTotal = 0, adelantoVacaciones = 0, vacDesde = '', vacHasta = '';
+        if (!aguinaldo && $('vacaciones_check').checked) {
+            vacDesde = $('vac_desde').value; vacHasta = $('vac_hasta').value;
+            if (!vacDesde) marcar('vac_desde', 'Ingresá el primer día de vacaciones.');
+            if (!vacHasta) marcar('vac_hasta', 'Ingresá el último día de vacaciones.');
+            else if (vacDesde && vacHasta < vacDesde) marcar('vac_hasta', 'El último día de vacaciones no puede ser anterior al primero.');
+            const r = repartoActual();
+            if (r && mes && ESCALAS[mes]) {
+                if (r.total > 60) marcar('vac_hasta', 'Las vacaciones no pueden durar más de 60 días corridos.');
+                else if (!r.enEsteSueldo) marcar('vac_desde', `Ninguno de esos días entra en el sueldo de ${titulo(mes)} (del ${fechaCorta(r.ventana.desde)} al ${fechaCorta(r.ventana.hasta)}).`);
+                diasVacaciones = r.enEsteSueldo;
+                diasVacacionesTotal = r.total;
+            }
+            adelantoVacaciones = decimal('vac_adelanto', 100000000);
+            if (diasFalta + diasVacaciones > 30) {
+                marcar(faltas ? 'cfaltas' : 'vac_hasta', 'Los días de vacaciones de este sueldo más los días de falta no pueden superar 30.');
+            }
+        }
 
-        if (diasFalta + diasVacaciones > 30) {
-            marcar('cvacaciones', 'Los días de vacaciones más los días de falta no pueden superar 30.');
+        let diasTrabajadosSemestre = 0;
+        if (aguinaldo && mes && ESCALAS[mes]) {
+            const sem = window.Calculo.semestreDe(mes);
+            diasTrabajadosSemestre = entero('dias_semestre', sem.dias, false, 1);
         }
 
         const entrada = {
@@ -187,9 +253,10 @@
             extras50: decimal('extras50', 200),
             extras100: decimal('extras100', 200),
             extras100noct: decimal('extras100noct', 200),
-            diasVacaciones, variables6m
+            diasVacaciones, diasVacacionesTotal, adelantoVacaciones, vacDesde, vacHasta,
+            diasTrabajadosSemestre
         };
-        return { entrada, errores };
+        return { entrada, errores, aguinaldo };
     }
 
     // ── Render del recibo ───────────────────────────────────────────────
@@ -224,15 +291,37 @@
         ];
     }
 
+    const ordinal = n => (n === 1 ? '1.er' : '2.º');
+
+    function seccionesAguinaldo(r) {
+        const s = r.semestre, d = r.descuentos;
+        return [
+            { titulo: 'Haberes', total: r.totales.haberes, items: [[`S.A.C. ${ordinal(s.numero)} semestre ${s.anio}`, r.haberes.sac]] },
+            { titulo: 'No remunerativo', total: r.totales.noRemunerativo, items: [['S.A.C. no remunerativo', r.noRemunerativo.sacNR]] },
+            {
+                titulo: 'Descuentos', total: r.totales.descuentos, clase: 'recibo__seccion--descuentos', items: [
+                    ['Aporte jubilatorio SIJP (11%)', d.sijp],
+                    ['Aporte INSSJP (3%)', d.inssjp],
+                    ['Aporte obra social (3%)', d.obraSocial],
+                    ['Aporte obra social acuerdo (3% s/ no remunerativo)', d.obraSocialAcuerdo],
+                    ['CCT 688/14 (1,5%)', d.cct688]
+                ]
+            }
+        ];
+    }
+
     function armarSecciones(r) {
+        if (r.semestre) return seccionesAguinaldo(r);
         const e = r.entrada, h = r.haberes, n = r.noRemunerativo, d = r.descuentos;
+        const vacTxt = e.diasVacacionesTotal > e.diasVacaciones
+            ? `${e.diasVacaciones} de ${e.diasVacacionesTotal} días` : `${e.diasVacaciones} días`;
         const pctPres = !e.faltas ? 10 : (e.faltasJustificadas ? 6 : 0);
         const diasTrabajados = 30 - e.diasFalta - e.diasVacaciones;
         return [
             {
                 titulo: 'Haberes', total: r.totales.haberes, items: [
                     [`Sueldo de convenio (${diasTrabajados} días)`, h.sueldo],
-                    [`Pago de vacaciones (${e.diasVacaciones} días)`, h.vacaciones],
+                    [`Pago de vacaciones (${vacTxt})`, h.vacaciones],
                     [`Días de licencia (${e.diasFalta})`, h.licencia],
                     [`Feriado trabajado (${e.feriados})`, h.feriado],
                     [`Adicional por antigüedad (${e.antiguedad}%)`, h.antiguedad],
@@ -265,15 +354,32 @@
                     ['Aporte obra social (3%)', d.obraSocial],
                     ['Aporte obra social acuerdo (3% s/ no remunerativo)', d.obraSocialAcuerdo],
                     ['CTT S. Fallecimiento', d.cttFallecimiento],
-                    ['CCT 688/14 (1,5%)', d.cct688]
+                    ['CCT 688/14 (1,5%)', d.cct688],
+                    [`Adelanto de vacaciones (${vacTxt})`, d.adelantoVacaciones]
                 ]
             }
         ];
     }
 
-    function mostrarResultado(r) {
+    // Título y nota del resultado (pantalla y PDF)
+    function encabezado(r) {
         const contratoTxt = r.entrada.contrato.replace('hs', ' hs');
-        $('resultado-titulo').textContent = `${titulo(r.entrada.mes)} · ${contratoTxt}`;
+        if (!r.semestre) {
+            return { titulo: `${titulo(r.entrada.mes)} · ${contratoTxt}`, etiqueta: 'Neto estimado a cobrar', nota: '' };
+        }
+        const s = r.semestre, m = r.mejorMes.totales;
+        let nota = `Sobre el sueldo de ${titulo(r.entrada.mes)}: remunerativo ${pesos.format(m.haberes)}` +
+            ` y no remunerativo sin sumas únicas ${pesos.format(m.noRemunerativo - r.mejorMes.noRemunerativo.cuota1 - r.mejorMes.noRemunerativo.cuota2)}.`;
+        if (r.proporcion < 1) nota += ` Proporcional a ${r.entrada.diasTrabajadosSemestre} de ${s.dias} días del semestre.`;
+        return { titulo: `Aguinaldo ${ordinal(s.numero)} semestre ${s.anio} · ${contratoTxt}`, etiqueta: 'Aguinaldo neto estimado', nota };
+    }
+
+    function mostrarResultado(r) {
+        const enc = encabezado(r);
+        $('resultado-titulo').textContent = enc.titulo;
+        $('neto-etiqueta').textContent = enc.etiqueta;
+        $('resultado-extra').textContent = enc.nota;
+        $('resultado-extra').hidden = !enc.nota;
         $('neto').textContent = pesos.format(r.totales.neto);
         $('recibo').replaceChildren(...armarSecciones(r)
             .map(s => seccion(s.titulo, s.items, s.total, s.clase)).filter(Boolean));
@@ -301,14 +407,14 @@
         ev.preventDefault();
         if (!ESCALAS) return;
         limpiarErrores();
-        const { entrada, errores } = leerEntrada();
+        const { entrada, errores, aguinaldo } = leerEntrada();
         if (errores.length) {
             mostrarErrores(errores.map(x => x.msg), errores.map(x => x.id));
             $(errores[0].id).focus();
             return;
         }
         PREFS.forEach(id => guardar('pref_' + id, $(id).value));
-        ultimo = window.Calculo.calcular(ESCALAS, entrada);
+        ultimo = aguinaldo ? window.Calculo.calcularAguinaldo(ESCALAS, entrada) : window.Calculo.calcular(ESCALAS, entrada);
         mostrarResultado(ultimo);
     });
 
@@ -327,7 +433,10 @@
     // ── Compartir ───────────────────────────────────────────────────────
     $('btn-whatsapp').addEventListener('click', () => {
         if (!ultimo) return;
-        const texto = `Mi sueldo estimado de ${titulo(ultimo.entrada.mes)} es ${pesos.format(ultimo.totales.neto)}. ` +
+        const que = ultimo.semestre
+            ? `Mi aguinaldo estimado del ${ordinal(ultimo.semestre.numero)} semestre ${ultimo.semestre.anio}`
+            : `Mi sueldo estimado de ${titulo(ultimo.entrada.mes)}`;
+        const texto = `${que} es ${pesos.format(ultimo.totales.neto)}. ` +
             `Calculado con la calculadora de Ornella Meolans: ${location.origin}${location.pathname}`;
         window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
     });
@@ -377,17 +486,17 @@
     function generarPDF(r) {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
-        const mes = titulo(r.entrada.mes);
+        const enc = encabezado(r);
         const marca = [67, 97, 238];
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(16);
         doc.setTextColor(...marca);
-        doc.text('Recibo de sueldo estimado', 105, 16, { align: 'center' });
+        doc.text(r.semestre ? 'Aguinaldo estimado' : 'Recibo de sueldo estimado', 105, 16, { align: 'center' });
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(10);
         doc.setTextColor(90);
-        doc.text(`${mes} · ${r.entrada.contrato.replace('hs', ' hs')}`, 105, 23, { align: 'center' });
+        doc.text(enc.titulo, 105, 23, { align: 'center' });
 
         const body = [];
         for (const s of armarSecciones(r)) {
@@ -413,7 +522,7 @@
         doc.roundedRect(50, y, 110, 20, 3, 3, 'F');
         doc.setFontSize(10);
         doc.setTextColor(60);
-        doc.text('Neto estimado a cobrar', 105, y + 7, { align: 'center' });
+        doc.text(enc.etiqueta, 105, y + 7, { align: 'center' });
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(14);
         doc.setTextColor(...marca);
@@ -422,8 +531,10 @@
         doc.setFontSize(8);
         doc.setTextColor(120);
         doc.text('Cálculo aproximado: puede haber diferencias con el recibo original.', 105, y + 28, { align: 'center' });
+        if (enc.nota) doc.text(doc.splitTextToSize(enc.nota, 170), 105, y + 34, { align: 'center' });
 
-        doc.save(`Sueldo_${r.entrada.mes.replace(/\s+/g, '_')}.pdf`);
+        const nombre = r.semestre ? `Aguinaldo_${r.semestre.numero}_semestre_${r.semestre.anio}` : `Sueldo_${r.entrada.mes.replace(/\s+/g, '_')}`;
+        doc.save(`${nombre}.pdf`);
     }
 
     sincronizarPaneles();

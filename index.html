@@ -30,7 +30,7 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
         integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
     <!-- Cambiar el ?v= en cada actualización para que los navegadores no usen la versión en caché -->
-    <link rel="stylesheet" href="css/style.css?v=2026-11-26">
+    <link rel="stylesheet" href="css/style.css?v=2026-12-23">
 </head>
 
 <body>
@@ -54,15 +54,32 @@
         <form id="formulario" class="formulario" novalidate>
             <div id="errores" class="aviso-error" role="alert" hidden></div>
 
+            <div class="modo" role="radiogroup" aria-label="Qué querés calcular">
+                <div class="segmentado segmentado--ancho">
+                    <input type="radio" class="btn-check" name="modo" id="modo-sueldo" value="sueldo" checked>
+                    <label class="btn" for="modo-sueldo">Sueldo del mes</label>
+                    <input type="radio" class="btn-check" name="modo" id="modo-aguinaldo" value="aguinaldo">
+                    <label class="btn" for="modo-aguinaldo">Aguinaldo</label>
+                </div>
+            </div>
+
             <fieldset class="grupo">
                 <legend>Tu contrato</legend>
+                <p class="detalle__nota solo-aguinaldo" hidden>El aguinaldo es la mitad del mejor sueldo del semestre (enero–junio o julio–diciembre). Elegí ese mes y cargá abajo lo que hiciste en él: feriados, horas y asistencia.</p>
                 <div class="grilla">
                     <div class="campo">
-                        <label for="mes" class="form-label">Mes a liquidar</label>
+                        <label for="mes" class="form-label" id="mes-etiqueta">Mes a liquidar</label>
                         <select class="form-select" id="mes" required>
                             <option value="">Cargando meses…</option>
                         </select>
                         <div class="invalid-feedback">Elegí el mes.</div>
+                    </div>
+                    <div class="campo solo-aguinaldo" hidden>
+                        <label for="dias_semestre" class="form-label">Días trabajados en el semestre</label>
+                        <input type="number" class="form-control" id="dias_semestre" min="1" max="184" step="1"
+                            inputmode="numeric" placeholder="Semestre completo">
+                        <div class="form-text">Dejalo vacío si trabajaste todo el semestre. Si entraste después, poné los días corridos desde tu ingreso.</div>
+                        <div class="invalid-feedback">Ingresá un número entero entre 1 y 184.</div>
                     </div>
                     <div class="campo">
                         <label for="contrato" class="form-label">Contrato</label>
@@ -94,7 +111,7 @@
             </fieldset>
 
             <fieldset class="grupo">
-                <legend>Asistencia del mes</legend>
+                <legend><span class="solo-sueldo">Asistencia del mes</span><span class="solo-aguinaldo" hidden>Asistencia del mejor mes</span></legend>
 
                 <div class="pregunta" role="radiogroup" aria-labelledby="faltas-titulo">
                     <span id="faltas-titulo" class="pregunta__titulo">¿Faltaste algún día?</span>
@@ -137,8 +154,8 @@
                 </div>
             </fieldset>
 
-            <fieldset class="grupo">
-                <legend>Horas y feriados del mes</legend>
+            <fieldset class="grupo grupo--horas">
+                <legend><span class="solo-sueldo">Horas y feriados del mes</span><span class="solo-aguinaldo" hidden>Horas y feriados del mejor mes</span></legend>
                 <div class="grilla">
                     <div class="campo">
                         <label for="feriados" class="form-label">Feriados trabajados (días)</label>
@@ -168,48 +185,34 @@
                 </div>
             </fieldset>
 
-            <fieldset class="grupo">
+            <fieldset class="grupo solo-sueldo" id="grupo-vacaciones">
                 <legend>Vacaciones</legend>
                 <div class="form-check form-switch interruptor">
                     <input class="form-check-input" type="checkbox" role="switch" id="vacaciones_check">
-                    <label class="form-check-label" for="vacaciones_check">Me tomé vacaciones este mes</label>
+                    <label class="form-check-label" for="vacaciones_check">Tuve vacaciones en este período</label>
                 </div>
 
                 <div id="vacaciones-detalle" class="detalle" hidden>
-                    <div class="campo">
-                        <label for="cvacaciones" class="form-label">Días de vacaciones (corridos)</label>
-                        <input type="number" class="form-control" id="cvacaciones" min="1" max="30" step="1" inputmode="numeric" placeholder="0">
-                        <div class="invalid-feedback">Ingresá los días de vacaciones (entre 1 y 30).</div>
-                    </div>
-
-                    <p class="detalle__subtitulo">Opcional: lo que hiciste en los 6 meses anteriores</p>
-                    <p class="detalle__nota">Sumá las cantidades de los 6 meses (no los importes). Las vacaciones incluyen el promedio de estos conceptos; si lo dejás vacío, el cálculo puede salir un poco más bajo.</p>
+                    <p class="detalle__nota" id="ventana-nota">Konecta liquida las novedades del 26 del mes anterior al 25 del mes. Si tus vacaciones se pasan de esas fechas, los días que quedan afuera se pagan en el otro sueldo.</p>
                     <div class="grilla">
                         <div class="campo">
-                            <label for="v6_feriados" class="form-label">Feriados trabajados (días)</label>
-                            <input type="number" class="form-control" id="v6_feriados" min="0" max="186" step="1" inputmode="numeric" placeholder="0">
-                            <div class="invalid-feedback">Entre 0 y 186 días.</div>
+                            <label for="vac_desde" class="form-label">Primer día de vacaciones</label>
+                            <input type="date" class="form-control" id="vac_desde">
+                            <div class="invalid-feedback">Ingresá la fecha de inicio.</div>
                         </div>
                         <div class="campo">
-                            <label for="v6_nocturnas" class="form-label">Horas nocturnas</label>
-                            <input type="number" class="form-control" id="v6_nocturnas" min="0" max="1800" step="0.5" inputmode="decimal" placeholder="0">
-                            <div class="invalid-feedback">Entre 0 y 1800 horas.</div>
+                            <label for="vac_hasta" class="form-label">Último día de vacaciones</label>
+                            <input type="date" class="form-control" id="vac_hasta">
+                            <div class="invalid-feedback">Ingresá la fecha de fin (igual o posterior al inicio).</div>
                         </div>
-                        <div class="campo">
-                            <label for="v6_extras50" class="form-label">Horas extras al 50%</label>
-                            <input type="number" class="form-control" id="v6_extras50" min="0" max="1200" step="0.5" inputmode="decimal" placeholder="0">
-                            <div class="invalid-feedback">Entre 0 y 1200 horas.</div>
-                        </div>
-                        <div class="campo">
-                            <label for="v6_extras100" class="form-label">Horas extras al 100%</label>
-                            <input type="number" class="form-control" id="v6_extras100" min="0" max="1200" step="0.5" inputmode="decimal" placeholder="0">
-                            <div class="invalid-feedback">Entre 0 y 1200 horas.</div>
-                        </div>
-                        <div class="campo">
-                            <label for="v6_extras100noct" class="form-label">Horas extras nocturnas al 100%</label>
-                            <input type="number" class="form-control" id="v6_extras100noct" min="0" max="1200" step="0.5" inputmode="decimal" placeholder="0">
-                            <div class="invalid-feedback">Entre 0 y 1200 horas.</div>
-                        </div>
+                    </div>
+                    <p class="reparto" id="vac_reparto" aria-live="polite" hidden></p>
+                    <div class="campo">
+                        <label for="vac_adelanto" class="form-label">Adelanto de vacaciones cobrado ($)</label>
+                        <input type="number" class="form-control" id="vac_adelanto" min="0" max="100000000" step="0.01"
+                            inputmode="decimal" placeholder="0">
+                        <div class="form-text">Lo que te depositaron antes de salir de vacaciones. Se descuenta en proporción a los días que entran en este sueldo.</div>
+                        <div class="invalid-feedback">Ingresá un importe válido (0 o más).</div>
                     </div>
                 </div>
             </fieldset>
@@ -223,8 +226,9 @@
         <section id="resultado" class="resultado" aria-live="polite" aria-labelledby="resultado-titulo" hidden>
             <div class="resultado__neto">
                 <h2 id="resultado-titulo" class="resultado__titulo"></h2>
-                <p class="resultado__etiqueta">Neto estimado a cobrar</p>
+                <p class="resultado__etiqueta" id="neto-etiqueta">Neto estimado a cobrar</p>
                 <p class="resultado__monto" id="neto"></p>
+                <p class="resultado__nota" id="resultado-extra" hidden></p>
                 <p class="resultado__nota">Es un cálculo aproximado: puede haber diferencias con tu recibo.</p>
             </div>
 
@@ -239,8 +243,8 @@
 
     <footer class="pie">© Ornella Meolans</footer>
 
-    <script src="./js/calculo.js?v=2026-11-26"></script>
-    <script src="./js/script.js?v=2026-11-26"></script>
+    <script src="./js/calculo.js?v=2026-12-23"></script>
+    <script src="./js/script.js?v=2026-12-23"></script>
 </body>
 
 </html>

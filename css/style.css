@@ -249,6 +249,24 @@ body {
 }
 .pregunta.is-invalid .segmentado { border-color: var(--error); }
 
+/* Selector Sueldo / Aguinaldo */
+.modo { margin-top: 24px; }
+.segmentado--ancho { display: flex; width: 100%; }
+.segmentado--ancho .btn { flex: 1 1 0; min-height: 44px; }
+.formulario[data-modo="aguinaldo"] .grupo--horas { border-bottom: 0; padding-bottom: 0; }
+
+/* Reparto de días de vacaciones entre sueldos */
+.reparto {
+    margin: 16px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--superficie);
+    border: 1px solid var(--linea);
+    font-size: 0.95rem;
+}
+.reparto strong { font-weight: 800; }
+.reparto--error { border-color: var(--error); color: var(--error); }
+
 /* Paneles que se despliegan */
 .detalle {
     background: var(--marca-suave);

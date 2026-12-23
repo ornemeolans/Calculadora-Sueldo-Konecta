@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
-const { calcular } = require('../js/calculo.js');
+const { calcular, calcularAguinaldo, repartoVacaciones } = require('../js/calculo.js');
 
 const ESCALAS = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'escalas.json'), 'utf8'));
 const TOLERANCIA = 0.05; // pesos
@@ -20,17 +20,26 @@ function cerca(real, esperado, campo) {
         `${campo}: calculado ${real.toFixed(2)} vs recibo ${esperado.toFixed(2)} (dif ${(real - esperado).toFixed(2)})`);
 }
 
-test('Septiembre 2026 — mes normal, 5 años de antigüedad', () => {
+// Para valores estimados de forma conservadora: el neto nunca puede dar de más, y no más de `margen` de menos.
+function netoConservador(calculado, real, margen, campo = 'neto') {
+    assert.ok(calculado <= real + TOLERANCIA,
+        `${campo}: da de MÁS — calculado ${calculado.toFixed(2)} vs real ${real.toFixed(2)}`);
+    assert.ok(real - calculado <= margen,
+        `${campo}: da demasiado de menos — calculado ${calculado.toFixed(2)} vs real ${real.toFixed(2)}`);
+}
+
+test('Septiembre 2026 — mes normal, 5 años de antigüedad (+ retros cobrados en noviembre)', () => {
     const r = calcular(ESCALAS, { ...base, mes: 'SEPTIEMBRE 2026', antiguedad: 5 });
     cerca(r.haberes.antiguedad, 44612.20, 'antigüedad');
     cerca(r.haberes.presentismo, 94154.05, 'presentismo');
     cerca(r.haberes.puntualidad, 4684.28, 'puntualidad');
     cerca(r.totales.haberes, 1035694.51, 'total haberes');
     cerca(r.totales.noRemunerativo, 157288.75, 'total no remunerativo');
-    cerca(r.descuentos.cttFallecimiento, 4461.22, 'CTT S. Fallecimiento');
-    cerca(r.descuentos.cct688, 15535.42, 'CCT 688/14');
-    cerca(r.totales.descuentos, 196064.70, 'total descuentos');
-    cerca(r.totales.neto, 996918.56, 'neto');
+    // 688: recibo mensual 15.535,42 + "Retro-CCT 688/14" del recibo de noviembre 2.359,33
+    cerca(r.descuentos.cct688, 15535.42 + 2359.33, 'CCT 688/14');
+    // CTT: la base cambió con retroactivo a septiembre → estimado conservador
+    assert.ok(r.descuentos.cttFallecimiento >= 4461.22, 'CTT no puede ser menor al cobrado');
+    netoConservador(r.totales.neto, 996918.56 - 2359.33, 1500);
 });
 
 test('Agosto 2026 — feriado trabajado, sin puntualidad, suma única', () => {
@@ -104,11 +113,68 @@ test('Octubre 2026 completo — recibo mensual + ajuste del 16/11 (paritaria y s
     const r = calcular(ESCALAS, { ...base, mes: 'OCTUBRE 2026', antiguedad: 5, feriados: 1, llegadasTarde: true });
     cerca(r.totales.haberes, 1063257.42 + 23269.89, 'total haberes');
     cerca(r.totales.noRemunerativo, 161474.66 + 18750, 'total no remunerativo');
-    cerca(r.descuentos.cttFallecimiento, 4461.22 + 97.64, 'CTT S. Fallecimiento');
     // 688 = 1,5% de (remunerativo + no remunerativo sin la suma única)
     cerca(r.descuentos.cct688, 15458.13 + 349.05 + 2912.85, 'CCT 688/14');
-    cerca(r.totales.descuentos, 200673.10 + 7315.43, 'total descuentos');
-    cerca(r.totales.neto, 1024058.98 + 34704.46, 'neto');
+    // CTT: base nueva (categoría) con retroactivo → estimado conservador
+    assert.ok(r.descuentos.cttFallecimiento >= 4461.22 + 97.64, 'CTT no puede ser menor al cobrado');
+    netoConservador(r.totales.neto, 1024058.98 + 34704.46, 1500);
+});
+
+test('Noviembre 2026 — 3 feriados (sin los retros de septiembre)', () => {
+    const r = calcular(ESCALAS, { ...base, mes: 'NOVIEMBRE 2026', antiguedad: 5, feriados: 3 });
+    cerca(r.haberes.feriado, 93129.84, 'feriado');
+    cerca(r.haberes.puntualidad, 5354.97, 'puntualidad');
+    cerca(r.haberes.presentismo, 107634.81, 'presentismo');
+    cerca(r.totales.haberes, 1183982.89, 'total haberes');
+    cerca(r.totales.noRemunerativo, 191018.60, 'total no remunerativo');
+    cerca(r.descuentos.sijp, 130238.12, 'SIJP');
+    cerca(r.descuentos.cct688, 20343.77, 'CCT 688/14');
+    // CTT sobre el básico de una categoría (5.334,01): estimado, nunca menor
+    assert.ok(r.descuentos.cttFallecimiento >= 5334.01 && r.descuentos.cttFallecimiento <= 5334.01 * 1.01,
+        `CTT ${r.descuentos.cttFallecimiento} fuera de rango`);
+    const retros = 1355.03 + 2359.33;
+    netoConservador(r.totales.neto, 1144332.27 + retros, 100);
+});
+
+test('Aguinaldo 2º semestre 2026 — 50% del mejor mes (noviembre, 3 feriados)', () => {
+    const a = calcularAguinaldo(ESCALAS, { ...base, mes: 'NOVIEMBRE 2026', antiguedad: 5, feriados: 3 });
+    assert.equal(a.semestre.numero, 2);
+    cerca(a.haberes.sac, 591991.45, 'S.A.C.');
+    cerca(a.noRemunerativo.sacNR, 86134.30, 'S.A.C. NR (sin suma única)');
+    cerca(a.descuentos.sijp, 65119.06, 'SIJP');
+    cerca(a.descuentos.inssjp, 17759.74, 'INSSJP');
+    cerca(a.descuentos.obraSocial, 17759.74, 'obra social');
+    cerca(a.descuentos.cct688, 10171.88, 'CCT 688/14');
+    cerca(a.totales.descuentos, 110810.42, 'total descuentos');
+    cerca(a.totales.neto, 567315.33, 'neto');
+});
+
+test('Aguinaldo proporcional: semestre incompleto', () => {
+    const completo = calcularAguinaldo(ESCALAS, { ...base, mes: 'NOVIEMBRE 2026', antiguedad: 5 });
+    const mitad = calcularAguinaldo(ESCALAS, { ...base, mes: 'NOVIEMBRE 2026', antiguedad: 5, diasTrabajadosSemestre: 92 });
+    cerca(mitad.haberes.sac, completo.haberes.sac * 92 / 184, 'S.A.C. proporcional');
+});
+
+test('Vacaciones: corte del 25 — los días se reparten entre sueldos', () => {
+    // Sueldo de noviembre: novedades del 26/10 al 25/11
+    const cruza = repartoVacaciones('NOVIEMBRE 2026', '2026-11-20', '2026-12-03');
+    assert.deepEqual([cruza.total, cruza.enEsteSueldo, cruza.antes, cruza.despues], [14, 6, 0, 8]);
+    const dentro = repartoVacaciones('NOVIEMBRE 2026', '2026-10-28', '2026-11-10');
+    assert.deepEqual([dentro.total, dentro.enEsteSueldo, dentro.antes, dentro.despues], [14, 14, 0, 0]);
+    const previo = repartoVacaciones('DICIEMBRE 2026', '2026-11-20', '2026-12-03');
+    assert.deepEqual([previo.total, previo.enEsteSueldo, previo.antes, previo.despues], [14, 8, 6, 0]);
+    const enero = repartoVacaciones('ENERO 2026', '2025-12-29', '2026-01-04'); // cruce de año
+    assert.deepEqual([enero.total, enero.enEsteSueldo], [7, 7]);
+});
+
+test('Vacaciones: el adelanto se descuenta en proporción a los días de este sueldo', () => {
+    const r = calcular(ESCALAS, { ...base, mes: 'NOVIEMBRE 2026', antiguedad: 5,
+        diasVacaciones: 6, diasVacacionesTotal: 14, adelantoVacaciones: 300000 });
+    cerca(r.descuentos.adelantoVacaciones, 300000 * 6 / 14, 'adelanto proporcional');
+    const sinAdelanto = calcular(ESCALAS, { ...base, mes: 'NOVIEMBRE 2026', antiguedad: 5, diasVacaciones: 6, diasVacacionesTotal: 14 });
+    cerca(sinAdelanto.totales.neto - r.totales.neto, 300000 * 6 / 14, 'el neto baja lo del adelanto');
+    // las bases de los aportes no cambian por el adelanto
+    cerca(r.descuentos.sijp, sinAdelanto.descuentos.sijp, 'SIJP');
 });
 
 test('Sin vacaciones las líneas de vacaciones son cero', () => {
